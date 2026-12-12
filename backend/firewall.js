@@ -13,6 +13,12 @@
  */
 
 const crypto = require("crypto");
+const {
+  persistSecurityEvent,
+  persistFirewallBan,
+  removeFirewallBan,
+  getPersistedFirewallData,
+} = require("./src/services/adminDbService");
 
 // Configuration parameters
 const MAX_VIOLATIONS_BEFORE_BAN = 3;
@@ -164,6 +170,16 @@ function logSecurityEvent(type, ip, req, reason, payloadSample = "") {
     telemetry.recentSecurityEvents.pop();
   }
 
+  persistSecurityEvent({
+    incidentId,
+    type,
+    ip,
+    method: event.method,
+    path: event.path,
+    reason,
+    blockedAt: event.timestamp,
+  });
+
   console.warn(
     `[DocQevrilo WAF Blocked] [${incidentId}] Type=${type} IP=${ip} Path=${event.path} Reason=${reason}`
   );
@@ -178,12 +194,14 @@ function recordViolation(ip, type, reason, req, immediateBan = false) {
   const incidentId = logSecurityEvent(type, ip, req, reason);
 
   if (immediateBan) {
-    bannedIps.set(ip, {
+    const banData = {
       bannedAt: Date.now(),
       expiresAt: Date.now() + AUTO_BAN_DURATION_MS,
       reason: `Immediate Auto-Ban: ${reason}`,
       incidentId,
-    });
+    };
+    bannedIps.set(ip, banData);
+    persistFirewallBan({ ip, ...banData });
     return incidentId;
   }
 
@@ -208,12 +226,14 @@ function recordViolation(ip, type, reason, req, immediateBan = false) {
   ipViolations.set(ip, current);
 
   if (current.count >= MAX_VIOLATIONS_BEFORE_BAN) {
-    bannedIps.set(ip, {
+    const banData = {
       bannedAt: now,
       expiresAt: now + AUTO_BAN_DURATION_MS,
       reason: `Multiple violations (${current.count} strikes): ${reason}`,
       incidentId,
-    });
+    };
+    bannedIps.set(ip, banData);
+    persistFirewallBan({ ip, ...banData });
     ipViolations.delete(ip);
   }
 
@@ -454,6 +474,7 @@ function unbanIp(ip) {
   const existed = bannedIps.has(ip);
   bannedIps.delete(ip);
   ipViolations.delete(ip);
+  removeFirewallBan(ip);
   return existed;
 }
 
@@ -463,13 +484,46 @@ function unbanIp(ip) {
 function manualBanIp(ip, reason = "Manual administrative ban", durationMinutes = 60) {
   if (!ip) return false;
   const incidentId = `MANUAL-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
-  bannedIps.set(ip, {
+  const banData = {
     bannedAt: Date.now(),
     expiresAt: Date.now() + durationMinutes * 60 * 1000,
     reason,
     incidentId,
-  });
+  };
+  bannedIps.set(ip, banData);
+  persistFirewallBan({ ip, ...banData });
   return incidentId;
+}
+
+async function hydrateFirewallFromMongo() {
+  try {
+    const { bans, events } = await getPersistedFirewallData(50);
+    for (const ban of bans) {
+      if (ban.ip && new Date(ban.expiresAt).getTime() > Date.now()) {
+        bannedIps.set(ban.ip, {
+          bannedAt: new Date(ban.bannedAt).getTime(),
+          expiresAt: new Date(ban.expiresAt).getTime(),
+          reason: ban.reason,
+          incidentId: ban.incidentId,
+        });
+      }
+    }
+    if (events.length > 0 && telemetry.recentSecurityEvents.length === 0) {
+      for (const ev of events) {
+        telemetry.recentSecurityEvents.push({
+          incidentId: ev.incidentId,
+          timestamp: new Date(ev.blockedAt).toISOString(),
+          type: ev.type,
+          ip: ev.ip,
+          method: ev.method,
+          path: ev.path,
+          reason: ev.reason,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn("[Firewall Hydration Warning]", err.message);
+  }
 }
 
 module.exports = {
@@ -478,5 +532,6 @@ module.exports = {
   unbanIp,
   manualBanIp,
   getClientIp,
+  hydrateFirewallFromMongo,
 };
 

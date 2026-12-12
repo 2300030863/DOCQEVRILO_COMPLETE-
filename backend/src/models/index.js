@@ -2,7 +2,7 @@ const User = require("./User");
 const Document = require("./Document");
 const Share = require("./Share");
 const ActivityLog = require("./ActivityLog");
-const OnlineShare = require("./OnlineShare");
+const { OnlineShare, OnlineShareRecipient, OnlineShareTicket } = require("./OnlineShare");
 const {
   RefreshToken,
   RevokedJti,
@@ -10,6 +10,7 @@ const {
   PasswordResetToken,
   OtpRateLimit,
 } = require("./AuthTokens");
+const { Announcement, FirewallRule, SecurityEvent } = require("./SystemModels");
 
 module.exports = {
   User,
@@ -17,9 +18,14 @@ module.exports = {
   Share,
   ActivityLog,
   OnlineShare,
+  OnlineShareRecipient,
+  OnlineShareTicket,
   RefreshToken,
   RevokedJti,
   AccountOtpToken,
   PasswordResetToken,
   OtpRateLimit,
+  Announcement,
+  FirewallRule,
+  SecurityEvent,
 };

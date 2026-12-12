@@ -15,7 +15,7 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const rateLimit = require("express-rate-limit");
-const db = require("./db");
+const db = require("./src/services/onlineShareDbService");
 
 const router = express.Router();
 
@@ -61,7 +61,7 @@ const ALLOWED_SIGNAL_TYPES = new Set([
  * (e.g. after a Render worker restart or cold start).
  */
 async function getOrHydrateSession(sessionId) {
-  const sId = Number(sessionId);
+  const sId = String(sessionId || "").trim();
   if (!sId) return null;
   if (activeSessions.has(sId)) return activeSessions.get(sId);
 
@@ -75,8 +75,8 @@ async function getOrHydrateSession(sessionId) {
       // Only rehydrate active, unexpired sessions
       if (now < expiresAt) {
         const rehydrated = {
-          id: Number(record.id),
-          ownerId: record.owner_id ? Number(record.owner_id) : null,
+          id: String(record.id),
+          ownerId: record.owner_id ? String(record.owner_id) : null,
           accessCodeHash: record.access_code_hash,
           ownerTokenHash: record.owner_token_hash || null,
           fileName: record.file_name,
@@ -509,7 +509,7 @@ router.post("/create", async (req, res) => {
       delete_after_download: deleteAfterDownload,
     });
 
-    const sessionId = Number(dbRecord.id);
+    const sessionId = String(dbRecord.id);
 
     // Multi-Recipient Session
     const session = {
@@ -573,7 +573,7 @@ router.post("/create", async (req, res) => {
 router.post("/heartbeat", async (req, res) => {
   try {
     const { sessionId, ownerToken } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
 
     if (!session || session.status !== "active") {
@@ -785,7 +785,7 @@ router.get("/status/:accessCode", connectLimiter, async (req, res) => {
 router.post("/reserve-slot", async (req, res) => {
   try {
     const { sessionId, recipientId, recipientToken, token } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
     const rToken = recipientToken || token;
 
@@ -844,7 +844,7 @@ router.post("/reserve-slot", async (req, res) => {
 router.post("/release-slot", async (req, res) => {
   try {
     const { sessionId, recipientId, recipientToken, token, expectedReservationId, expectedLeaseVersion } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
     const rToken = recipientToken || token;
 
@@ -892,7 +892,7 @@ router.post("/release-slot", async (req, res) => {
 router.post("/progress", async (req, res) => {
   try {
     const { sessionId, recipientId, recipientToken, token, bytesTransferred, percent, speed } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
     const rToken = recipientToken || token;
 
@@ -961,7 +961,7 @@ router.post("/progress", async (req, res) => {
 router.post("/download-complete", async (req, res) => {
   try {
     const { sessionId, recipientId, recipientToken, token, fileSha256 } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
     const rToken = recipientToken || token;
 
@@ -1081,7 +1081,7 @@ router.post("/download-complete", async (req, res) => {
 router.post("/disconnect-recipient", async (req, res) => {
   try {
     const { sessionId, ownerToken, recipientId, reason = "owner-disconnected" } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = activeSessions.get(sId);
 
     if (!session) {
@@ -1090,7 +1090,7 @@ router.post("/disconnect-recipient", async (req, res) => {
 
     const isOwnerAuth = Boolean(
       isOwnerTokenValid(session, ownerToken) ||
-      (req.user && Number(req.user.id) === Number(session.ownerId))
+      (req.user && session.ownerId && String(req.user.id) === String(session.ownerId))
     );
 
     if (!isOwnerAuth) {
@@ -1153,7 +1153,7 @@ router.post("/disconnect-recipient", async (req, res) => {
 router.post("/signal/ticket", async (req, res) => {
   try {
     const { sessionId, token, role, recipientId } = req.body;
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
 
     if (!session || session.status !== "active") {
@@ -1205,13 +1205,13 @@ router.post("/end", async (req, res) => {
     }
 
     const { sessionId, ownerToken } = body || {};
-    const sId = Number(sessionId);
+    const sId = String(sessionId || "").trim();
     const session = await getOrHydrateSession(sId);
 
     if (session) {
       const isOwnerAuth = Boolean(
         isOwnerTokenValid(session, ownerToken) ||
-        (req.user && Number(req.user.id) === Number(session.ownerId))
+        (req.user && session.ownerId && String(req.user.id) === String(session.ownerId))
       );
 
       if (!isOwnerAuth) {
@@ -1246,7 +1246,7 @@ router.get("/signal/stream", async (req, res) => {
     req.headers["x-sse-ticket"] ||
     (req.headers.authorization ? req.headers.authorization.replace(/^Bearer\s+/i, "") : null);
 
-  let sId = req.query.sessionId ? Number(req.query.sessionId) : null;
+  let sId = req.query.sessionId ? String(req.query.sessionId).trim() : null;
   let token = req.query.token;
   let role = req.query.role;
   let recipientId = req.query.recipientId;
@@ -1387,7 +1387,7 @@ router.get("/signal/stream", async (req, res) => {
 // ---------------------------------------------------------------------------
 router.post("/signal/send", async (req, res) => {
   const { sessionId, token, role, recipientId, signalType, payload } = req.body;
-  const sId = Number(sessionId);
+  const sId = String(sessionId || "").trim();
   const session = await getOrHydrateSession(sId);
 
   if (!session || session.status !== "active") {
@@ -1461,7 +1461,7 @@ router.post("/signal/send", async (req, res) => {
 // ---------------------------------------------------------------------------
 router.get("/signal/poll", (req, res) => {
   const { sessionId, token, role, recipientId } = req.query;
-  const sId = Number(sessionId);
+  const sId = String(sessionId || "").trim();
   const session = activeSessions.get(sId);
 
   if (!session || session.status !== "active") {

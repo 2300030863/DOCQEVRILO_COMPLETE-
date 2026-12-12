@@ -54,6 +54,8 @@ const {
   finalizeDownload,
 } = require("./src/services/documentDbService");
 const authDb = require("./src/services/authDbService");
+const adminDb = require("./src/services/adminDbService");
+const onlineShareDb = require("./src/services/onlineShareDbService");
 const {
   findUserByEmail,
   findUserById,
@@ -215,7 +217,7 @@ app.use(
 );
 
 // Mount DocQevrilo DeepShield Web Application Firewall (WAF)
-const { firewallMiddleware, getFirewallMetrics } = require("./firewall");
+const { firewallMiddleware, getFirewallMetrics, hydrateFirewallFromMongo } = require("./firewall");
 app.use(firewallMiddleware);
 
 // Safe JSON & Form Body Parsing with payload limits to prevent ReDoS / memory exhaustion
@@ -561,16 +563,25 @@ app.get("/api/status", (req, res) => {
 });
 
 // Public System Announcement Banner Endpoint
-app.get("/api/announcement", (_req, res) => {
-  const announcement = adminRoutes.getPlatformAnnouncement
-    ? adminRoutes.getPlatformAnnouncement()
-    : { active: false, message: "" };
-  res.json({
-    active: announcement.active,
-    message: announcement.message,
-    type: announcement.type,
-    announcement,
-  });
+app.get("/api/announcement", async (_req, res) => {
+  try {
+    const announcement = adminRoutes.getPlatformAnnouncement
+      ? await adminRoutes.getPlatformAnnouncement()
+      : { active: false, message: "" };
+    res.json({
+      active: Boolean(announcement.active),
+      message: announcement.message,
+      type: announcement.type,
+      announcement,
+    });
+  } catch (_) {
+    res.json({
+      active: false,
+      message: "",
+      type: "info",
+      announcement: { active: false, message: "" },
+    });
+  }
 });
 
 // --- AUTHENTICATION (TiDB Cloud) ---
@@ -1085,9 +1096,9 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
     );
     const refreshIssued = await issueRefreshToken(user.id, tokenVersion);
 
-    if (userRole === "admin" && typeof db.recordAuditLog === "function") {
+    if (userRole === "admin") {
       try {
-        await db.recordAuditLog(user.id, "admin.login", null, { source: "unified_login" }, req.ip);
+        await adminDb.recordAuditLog(user.id, "admin.login", null, { source: "unified_login" }, req.ip);
       } catch (_) {}
     }
 
@@ -2828,11 +2839,7 @@ app.post("/api/documents/access", accessLimiter, async (req, res) => {
     const onlineCodeHash = crypto.createHash("sha256").update(cleanUpperCode).digest("hex");
     let dbOnlineShare = null;
     try {
-      if (typeof db.findOnlineShareByHash === "function") {
-        dbOnlineShare = await db.findOnlineShareByHash(onlineCodeHash);
-      } else if (typeof db.findOnlineShareByCodeHash === "function") {
-        dbOnlineShare = await db.findOnlineShareByCodeHash(onlineCodeHash);
-      }
+      dbOnlineShare = await onlineShareDb.findOnlineShareByHash(onlineCodeHash);
     } catch (e) {
       console.warn("[Access Check DB Online Share Warning]", e.message);
     }
@@ -2844,8 +2851,8 @@ app.post("/api/documents/access", accessLimiter, async (req, res) => {
       if (activeSession) {
         activeSession.viewCount = (activeSession.viewCount || 0) + 1;
         try {
-          if (typeof db.incrementOnlineShareViewCount === "function") {
-            await db.incrementOnlineShareViewCount(activeSession.id);
+          if (activeSession.id) {
+            await onlineShareDb.incrementOnlineShareViewCount(activeSession.id);
           }
         } catch (_) {}
       }
@@ -3512,9 +3519,8 @@ app.get("/api/documents/mine", requireAuth, async (req, res) => {
 
     let onlineShares = [];
     try {
-      if (typeof db.listActiveOnlineSharesByOwner === "function") {
-        const rawShares = await db.listActiveOnlineSharesByOwner(req.user.id);
-        onlineShares = rawShares.map((s) => ({
+      const rawShares = await onlineShareDb.listActiveOnlineSharesByOwner(req.user.id);
+      onlineShares = rawShares.map((s) => ({
           id: `online_${s.id}`,
           online_share_id: s.id,
           original_name: s.file_name,
@@ -3530,7 +3536,6 @@ app.get("/api/documents/mine", requireAuth, async (req, res) => {
           expires_at: s.expires_at,
           is_online_live: true,
         }));
-      }
     } catch (e) {
       console.warn("[List Mine Online Shares Warning]", e.message);
     }
@@ -3854,6 +3859,7 @@ app.use((err, req, res, _next) => {
 async function startServer() {
   await initDatabase();
   await connectMongoDB();
+  await hydrateFirewallFromMongo();
   await adminRoutes.bootstrapAdmin();
   await testB2Connection();
 

@@ -5,11 +5,19 @@ const rateLimit = require("express-rate-limit");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
+const { getMongoStatus } = require("./src/config/database");
+const authDb = require("./src/services/authDbService");
+const docDb = require("./src/services/documentDbService");
+const adminDb = require("./src/services/adminDbService");
 const {
-  getDbStatus,
   findUserById,
   findUserByEmail,
+  createUser,
+} = authDb;
+const { findDocumentById } = docDb;
+const {
   getAllUsersAdmin,
+  getUserDetailsAdmin,
   updateUserStatus,
   updateUserRole,
   updateUserPassword,
@@ -17,12 +25,17 @@ const {
   deleteUser,
   getAllDocumentsAdmin,
   forceDeleteDocument,
-  findDocumentById,
   getAdminOverview,
   recordAuditLog,
   getAuditLogs,
   clearAuditLogs,
-} = require("./db");
+  getPlatformAnnouncement: getPersistedAnnouncement,
+  updatePlatformAnnouncement: savePersistedAnnouncement,
+} = adminDb;
+
+function isValidId(id) {
+  return typeof id === "string" && /^[a-f0-9]{24}$/i.test(id.trim());
+}
 const { deleteFromB2, isB2Configured, testB2Connection } = require("./b2");
 const { sendAdminCustomEmail, isEmailConfigured } = require("./mailer");
 
@@ -108,43 +121,19 @@ async function bootstrapAdmin() {
     }
 
     const hash = await bcrypt.hash(password, 12);
-    const dbStatus = getDbStatus();
-
-    if (dbStatus.isTiDBConnected) {
-      const mysql = require("mysql2/promise");
-      const { execute } = require("./db");
-      await execute(
-        "INSERT INTO users (full_name, email, password_hash, email_verified, role, status) VALUES (?, ?, ?, 1, 'admin', 'active')",
-        [name, email, hash]
-      );
-      console.log(`[Admin] Initial admin account provisioned in TiDB: ${email}`);
-    } else {
-      // Local development fallback
-      const fs = require("fs");
-      const LOCAL_USERS_FILE = path.join(__dirname, "local_users.json");
-      let users = [];
-      try {
-        if (fs.existsSync(LOCAL_USERS_FILE)) {
-          users = JSON.parse(fs.readFileSync(LOCAL_USERS_FILE, "utf8"));
-        }
-      } catch (_) {}
-
-      const newAdmin = {
-        id: users.length ? Math.max(...users.map((u) => u.id || 0)) + 1 : 1,
-        full_name: name,
-        email,
-        password_hash: hash,
-        occupation: "Administrator",
-        security_pin_hash: null,
-        email_verified: true,
-        role: "admin",
-        status: "active",
-        created_at: new Date().toISOString(),
-      };
-      users.push(newAdmin);
-      fs.writeFileSync(LOCAL_USERS_FILE, JSON.stringify(users, null, 2), "utf8");
-      console.log(`[Admin] Initial admin account provisioned in local storage: ${email}`);
+    await createUser({
+      full_name: name,
+      email,
+      password_hash: hash,
+      occupation: "Administrator",
+      email_verified: true,
+    });
+    const createdAdmin = await findUserByEmail(email);
+    if (createdAdmin) {
+      await updateUserRole(createdAdmin.id, "admin");
+      await updateUserStatus(createdAdmin.id, "active");
     }
+    console.log(`[Admin] Initial admin account provisioned in MongoDB: ${email}`);
   } catch (err) {
     console.error("[Admin Bootstrap Error]", err.message);
   }
@@ -212,12 +201,12 @@ router.get("/me", (req, res) => {
 router.get("/overview", async (_req, res) => {
   try {
     const overview = await getAdminOverview();
-    const dbStatus = getDbStatus();
+    const mongoStatus = getMongoStatus();
     res.json({
       ...overview,
       system: {
-        databaseMode: dbStatus.dbMode,
-        isTiDBConnected: dbStatus.isTiDBConnected,
+        databaseMode: mongoStatus.connected ? "mongodb" : "disconnected",
+        isMongoConnected: mongoStatus.connected,
         isB2Configured: isB2Configured(),
         serverUptime: Math.floor(process.uptime()),
       },
@@ -231,7 +220,7 @@ router.get("/overview", async (_req, res) => {
 // Live System Health & Diagnostics
 router.get("/system-status", async (_req, res) => {
   try {
-    const dbStatus = getDbStatus();
+    const mongoStatus = getMongoStatus();
     let b2Status = { connected: false, configured: false };
     try {
       b2Status = await testB2Connection();
@@ -247,7 +236,7 @@ router.get("/system-status", async (_req, res) => {
         heapUsedMb: Math.round(mem.heapUsed / 1024 / 1024),
         heapTotalMb: Math.round(mem.heapTotal / 1024 / 1024),
       },
-      database: dbStatus,
+      database: mongoStatus,
       storage: b2Status,
       environment: process.env.NODE_ENV || "development",
     });
@@ -274,14 +263,30 @@ router.get("/users", async (req, res) => {
   }
 });
 
+// Retrieve Single User Details (Safe fields only)
+router.get("/users/:id", async (req, res) => {
+  const id = String(req.params.id || "").trim();
+  if (!isValidId(id)) {
+    return res.status(400).json({ error: "Invalid user ID." });
+  }
+  try {
+    const user = await getUserDetailsAdmin(id);
+    if (!user) return res.status(404).json({ error: "User not found." });
+    res.json({ user });
+  } catch (err) {
+    console.error("[Admin User Details Error]", err.message);
+    res.status(500).json({ error: "Unable to load user details." });
+  }
+});
+
 // Update User Account Status (Suspend / Activate)
 router.patch("/users/:id/status", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
+  const id = String(req.params.id || "").trim();
   const status = req.body.status;
-  if (!Number.isSafeInteger(id) || id < 1 || !["active", "suspended"].includes(status)) {
+  if (!isValidId(id) || !["active", "suspended"].includes(status)) {
     return res.status(400).json({ error: "Invalid user ID or status." });
   }
-  if (id === Number(req.admin.id)) {
+  if (id === String(req.admin.id)) {
     return res.status(400).json({ error: "You cannot change your own account status." });
   }
 
@@ -308,12 +313,12 @@ router.patch("/users/:id/status", async (req, res) => {
 
 // Change User Role (Promote to Admin / Demote to User)
 router.patch("/users/:id/role", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
+  const id = String(req.params.id || "").trim();
   const role = req.body.role;
-  if (!Number.isSafeInteger(id) || id < 1 || !["user", "admin"].includes(role)) {
+  if (!isValidId(id) || !["user", "admin"].includes(role)) {
     return res.status(400).json({ error: "Invalid user ID or role." });
   }
-  if (id === Number(req.admin.id) && role !== "admin") {
+  if (id === String(req.admin.id) && role !== "admin") {
     return res.status(400).json({ error: "You cannot revoke your own administrator privileges." });
   }
 
@@ -337,8 +342,8 @@ router.patch("/users/:id/role", async (req, res) => {
 
 // Manually Mark User Email as Verified
 router.patch("/users/:id/verify", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
-  if (!Number.isSafeInteger(id) || id < 1) {
+  const id = String(req.params.id || "").trim();
+  if (!isValidId(id)) {
     return res.status(400).json({ error: "Invalid user ID." });
   }
 
@@ -361,15 +366,15 @@ router.patch("/users/:id/verify", async (req, res) => {
 
 // Admin Reset User Password
 router.post("/users/:id/reset-password", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
-  if (!Number.isSafeInteger(id) || id < 1) {
+  const id = String(req.params.id || "").trim();
+  if (!isValidId(id)) {
     return res.status(400).json({ error: "Invalid user ID." });
   }
 
   try {
     const target = await findUserById(id);
     if (!target) return res.status(404).json({ error: "User not found." });
-    if (target.role === "admin" && Number(id) !== Number(req.admin.id)) {
+    if (target.role === "admin" && id !== String(req.admin.id)) {
       return res.status(403).json({ error: "Cannot reset password of another administrator." });
     }
 
@@ -395,17 +400,20 @@ router.post("/users/:id/reset-password", async (req, res) => {
 
 // Delete User Account
 router.delete("/users/:id", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
-  if (!Number.isSafeInteger(id) || id < 1) {
+  const id = String(req.params.id || "").trim();
+  if (!isValidId(id)) {
     return res.status(400).json({ error: "Invalid user ID." });
   }
-  if (id === Number(req.admin.id)) {
+  if (id === String(req.admin.id)) {
     return res.status(400).json({ error: "You cannot delete your own administrator account." });
   }
 
   try {
     const target = await findUserById(id);
     if (!target) return res.status(404).json({ error: "User not found." });
+    if (target.role === "admin") {
+      return res.status(403).json({ error: "Protected administrator accounts cannot be deleted." });
+    }
 
     await deleteUser(id);
     await recordAuditLog(req.admin.id, "user.delete", id, { email: target.email }, req.ip);
@@ -439,8 +447,8 @@ router.get("/documents", async (req, res) => {
 
 // Force Delete a Document (Admin Deletion from Database and Storage)
 router.delete("/documents/:id", async (req, res) => {
-  const id = Number.parseInt(req.params.id, 10);
-  if (!Number.isSafeInteger(id) || id < 1) {
+  const id = String(req.params.id || "").trim();
+  if (!isValidId(id)) {
     return res.status(400).json({ error: "Invalid document ID." });
   }
 
@@ -1024,41 +1032,50 @@ let platformAnnouncement = {
   updatedBy: "Admin",
 };
 
-router.get("/announcement", (_req, res) => {
-  res.json({
-    success: true,
-    active: platformAnnouncement.active,
-    message: platformAnnouncement.message,
-    type: platformAnnouncement.type,
-    announcement: platformAnnouncement,
-  });
+router.get("/announcement", async (_req, res) => {
+  try {
+    const announcement = await getPersistedAnnouncement();
+    res.json({
+      success: true,
+      active: announcement.active,
+      message: announcement.message,
+      type: announcement.type,
+      announcement,
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Unable to load announcement." });
+  }
 });
 
 router.post("/announcement", async (req, res) => {
-  const { active, message, type } = req.body;
-  platformAnnouncement = {
-    active: Boolean(active),
-    message: String(message || "").trim().slice(0, 300),
-    type: ["info", "warning", "critical", "urgent"].includes(type) ? type : "info",
-    updatedAt: new Date().toISOString(),
-    updatedBy: req.admin?.email || "Admin",
-  };
+  try {
+    const { active, message, type } = req.body;
+    const announcement = await savePersistedAnnouncement({
+      active,
+      message,
+      type,
+      updatedBy: req.admin?.email || "Admin",
+    });
 
-  await recordAuditLog(
-    req.admin?.id || 1,
-    "announcement.update",
-    null,
-    { active: platformAnnouncement.active, type: platformAnnouncement.type },
-    req.ip
-  );
+    await recordAuditLog(
+      req.admin?.id || null,
+      "announcement.update",
+      null,
+      { active: announcement.active, type: announcement.type },
+      req.ip
+    );
 
-  res.json({
-    success: true,
-    active: platformAnnouncement.active,
-    message: platformAnnouncement.message,
-    type: platformAnnouncement.type,
-    announcement: platformAnnouncement,
-  });
+    res.json({
+      success: true,
+      active: announcement.active,
+      message: announcement.message,
+      type: announcement.type,
+      announcement,
+    });
+  } catch (err) {
+    console.error("[Admin Announcement Error]", err.message);
+    res.status(500).json({ error: "Unable to save announcement." });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -1073,9 +1090,9 @@ router.get("/diagnostics/ping", async (_req, res) => {
 
   const dbStart = Date.now();
   try {
-    const dbStatus = getDbStatus();
-    result.database.connected = dbStatus.isTiDBConnected;
-    result.database.mode = dbStatus.dbMode;
+    const mongoStatus = getMongoStatus();
+    result.database.connected = mongoStatus.connected;
+    result.database.mode = mongoStatus.connected ? "mongodb" : "disconnected";
     result.database.latencyMs = Date.now() - dbStart;
   } catch (_) {
     result.database.latencyMs = Date.now() - dbStart;
@@ -1160,10 +1177,10 @@ router.get("/security-overview", requireAdmin, async (_req, res) => {
     const fw = getFirewallMetrics();
     const sess = await getSessionTelemetry();
     const enc = getEncryptionStatus();
-    const dbStatus = getDbStatus();
+    const mongoStatus = getMongoStatus();
     const b2Connected = await testB2Connection().catch(() => false);
     const iceServers = getIceServersConfig();
-    const auditLogs = await getAuditLogs({ limit: 25 }).catch(() => []);
+    const auditLogs = await getAuditLogs(25).catch(() => []);
 
     const findings = [];
     if (!process.env.ENCRYPTION_MASTER_KEY) {
@@ -1182,12 +1199,12 @@ router.get("/security-overview", requireAdmin, async (_req, res) => {
         detail: "P2P uses STUN + DTLS/SRTP; strict symmetric NAT mobile networks may require TURN relay credentials.",
       });
     }
-    if (!dbStatus.isTiDBConnected) {
+    if (!mongoStatus.connected) {
       findings.push({
         severity: "High",
         layer: "Layer 7/DB",
-        title: "Local JSON fallback database active",
-        detail: "TiDB Cloud is not connected in this environment; configure TIDB_* variables for production persistence.",
+        title: "MongoDB disconnected",
+        detail: "MongoDB is not connected in this environment; configure MONGODB_URI for persistence.",
       });
     }
 
@@ -1277,7 +1294,7 @@ router.get("/security-overview", requireAdmin, async (_req, res) => {
       sessions: sess,
       encryption: enc,
       infrastructure: {
-        tidbConnected: Boolean(dbStatus.isTiDBConnected),
+        mongoConnected: Boolean(mongoStatus.connected),
         b2Configured: isB2Configured(),
         b2Connected: Boolean(b2Connected),
         iceServerCount: Array.isArray(iceServers) ? iceServers.length : 0,
@@ -1294,5 +1311,5 @@ router.get("/security-overview", requireAdmin, async (_req, res) => {
 module.exports = {
   router,
   bootstrapAdmin,
-  getPlatformAnnouncement: () => platformAnnouncement,
+  getPlatformAnnouncement: getPersistedAnnouncement,
 };

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+logs/
+*.log
+
+# Android generated files
+android/.gradle/
+android/build/
+android/**/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/.gradle/
+
+# Generated APK files
+*.apk
+*.aab
+
+# Environment variables
+.env
+.env.*
+!.env.example
+*.local
+
+# IDE files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS files
+.DS_Store
+Thumbs.db

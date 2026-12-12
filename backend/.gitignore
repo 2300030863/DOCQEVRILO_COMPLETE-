@@ -1,0 +1,7 @@
+.env
+.env.local
+node_modules/
+npm-debug.log*
+uploads/
+*.log
+local_*.json

@@ -2,7 +2,21 @@
 
 **Live Project:** [DocQevrilo — Secure Document Vault & Private Cloud Sharing](https://docqevrilo.vercel.app/)
 
+> **“One Code. Simple Sharing.”** — *Documents. Security. Simplicity.*
+
 DocQevrilo is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) secure document management, encrypted cloud storage, AI-assisted analysis, and zero-cloud peer-to-peer (P2P) sharing platform.
+
+---
+
+## Main Purpose of This Website
+
+Students, researchers, and teams frequently share PDFs, notes, presentations, lab reports, and sensitive files through messaging apps or unprotected cloud links that stay accessible forever, get forwarded without permission, or leak sensitive data.
+
+**DocQevrilo was designed to solve this problem by giving users complete control over how their documents are stored, shared, and understood:**
+- **Controlled Access Instead of Public Links:** Share documents using a single hashed access code (or QR code) with strict expiration timers, download caps, burn-after-download, and instant revocation.
+- **Zero-Trust Cloud & Zero-Cloud P2P Options:** Store encrypted archives in private Backblaze B2 storage (AES-256-GCM) for asynchronous access, or stream files directly browser-to-browser over encrypted WebRTC (`Argon2id` + `AES-256-GCM`) without ever uploading them to a cloud server.
+- **Built-in Academic & Document AI:** Summarize lengthy PDFs/notes, ask questions, and generate study quizzes directly inside the vault.
+- **Accountability & Defense-in-Depth:** Every account, session, and admin action is protected by JWT `jti` revocation, refresh-token rotation, Security PINs, DeepShield WAF, and sanitized audit logging.
 
 ---
 

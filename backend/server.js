@@ -29,12 +29,8 @@ function createZipArchive(options = { zlib: { level: 0 } }) {
 const { finished, pipeline } = require("stream/promises");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
-const { connectMongoDB, getMongoStatus } = require("./src/config/database");
+const { connectMongoDB, disconnectMongoDB, getMongoStatus } = require("./src/config/database");
 const { generateCode, hashCode, legacyHashCode, isValidCodeFormat } = require("./codeGenerator");
-const {
-  initDatabase,
-  getDbStatus
-} = require("./db");
 const {
   saveDocument,
   findDocumentByHash,
@@ -69,7 +65,6 @@ const {
   sendVerificationEmail,
   sendPinRecoveryOtpEmail,
 } = require("./mailer");
-const db = require("./db");
 const authRoutes = require("./authRoutes");
 const adminRoutes = require("./adminRoutes");
 const onlineShareRoutes = require("./onlineShareRoutes");
@@ -542,9 +537,9 @@ app.get(["/health", "/api/health"], (req, res) => {
   res.json({ status: "ok" });
 });
 
-// Health & TiDB Connection & Backblaze B2 Storage Status
+// Health & MongoDB Connection & Backblaze B2 Storage Status
 app.get("/api/status", (req, res) => {
-  const dbStatus = getDbStatus();
+  const mongoStatus = getMongoStatus();
   const b2Status = {
     isConfigured: isB2Configured(),
     isConnected: isB2Connected(),
@@ -556,8 +551,8 @@ app.get("/api/status", (req, res) => {
     status: "online",
     service: "SECURE VAULT API",
     time: new Date().toISOString(),
-    database: dbStatus,
-    mongodb: getMongoStatus(),
+    database: mongoStatus,
+    mongodb: mongoStatus,
     storage: b2Status,
   });
 });
@@ -3855,10 +3850,15 @@ app.use((err, req, res, _next) => {
   });
 });
 
-// Start Server & Connect TiDB Cloud & Backblaze B2
+// Start Server & Connect MongoDB & Backblaze B2
 async function startServer() {
-  await initDatabase();
-  await connectMongoDB();
+  const mongoResult = await connectMongoDB();
+  if (!mongoResult.connected) {
+    console.error(
+      "[Startup Fatal] MongoDB connection is required. Configure a valid MONGODB_URI in backend/.env."
+    );
+    process.exit(1);
+  }
   await hydrateFirewallFromMongo();
   await adminRoutes.bootstrapAdmin();
   await testB2Connection();
@@ -3867,7 +3867,7 @@ async function startServer() {
   await purgeExpiredDocuments();
 
   // Continuously auto-purge expired documents every 30 seconds
-  setInterval(async () => {
+  const purgeInterval = setInterval(async () => {
     try {
       await purgeExpiredDocuments();
     } catch (e) {
@@ -3882,8 +3882,19 @@ async function startServer() {
   });
 
   httpServer.listen(PORT, HOST, () => {
-    console.log(`[Secure Vault Backend] Running on http://${HOST}:${PORT} (Socket.IO P2P Signaling Active)`);
+    console.log(`[Secure Vault Backend] Running on http://${HOST}:${PORT} (MongoDB + Socket.IO Active)`);
   });
+
+  const gracefulShutdown = async (signal) => {
+    console.log(`[Shutdown] Received ${signal}. Closing HTTP server and MongoDB...`);
+    clearInterval(purgeInterval);
+    httpServer.close(async () => {
+      await disconnectMongoDB().catch(() => {});
+      process.exit(0);
+    });
+  };
+  process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 }
 
 startServer();

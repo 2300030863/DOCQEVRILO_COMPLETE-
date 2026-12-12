@@ -10,7 +10,7 @@ const authDb = require("./src/services/authDbService");
 const adminDb = require("./src/services/adminDbService");
 const { User, ActivityLog, Announcement } = require("./src/models");
 
-const PORT = Number(process.env.PORT || 5000);
+const PORT = 5093;
 const BASE_URL = `http://127.0.0.1:${PORT}/api`;
 
 async function waitForServer(timeoutMs = 15000) {
@@ -45,7 +45,7 @@ async function runTests() {
 
   const serverProc = spawn("node", ["server.js"], {
     cwd: __dirname,
-    env: { ...process.env, NODE_ENV: "development" },
+    env: { ...process.env, PORT: String(PORT), NODE_ENV: "development" },
     stdio: ["ignore", "pipe", "pipe"],
   });
 

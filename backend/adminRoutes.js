@@ -1218,7 +1218,7 @@ router.get("/security-overview", requireAdmin, async (_req, res) => {
           status: "Active",
           controls: [
             "RBAC (user/admin) & JWT tokenType verification",
-            "Parameterized SQL queries (mysql2) + Zod/express validation",
+            "Mongoose schema validation + input sanitization",
             "DeepShield WAF (SQLi, XSS, LFI, RCE, exploit probes)",
             "Magic-byte & EICAR malware upload scanner",
             "Rate limiting (login, OTP, access codes, uploads)",

@@ -44,6 +44,29 @@ Students, researchers, and teams frequently share PDFs, notes, presentations, la
 
 ---
 
+## Application Architecture
+
+```mermaid
+flowchart TD
+  Client["React 19 + Vite Frontend<br/>(Dashboard · Auth · Sharing · Admin · AI Modal)"]
+  API["Node.js + Express 5 REST API & Socket.IO<br/>(Helmet · DeepShield WAF · Rate Limiters · JWT Auth)"]
+  Services["Modular Service Layer<br/>(authDbService · documentDbService · adminDbService · onlineShareDbService)"]
+  Mongo["MongoDB / MongoDB Atlas<br/>(Users · Documents · Shares · ActivityLogs · OnlineShares · AuthTokens)"]
+  B2["Backblaze B2 Storage<br/>(AES-256-GCM Encrypted Archives)"]
+  P2P["WebRTC P2P DataChannel<br/>(Argon2id + AES-256-GCM Chunking)"]
+  AI["Google Gemini AI<br/>(Summarization · Q&A · Quizzes)"]
+
+  Client -->|"REST / HTTPS"| API
+  Client <-->|"Socket.IO Signaling"| API
+  Client <-->|"Zero-Cloud Direct Transfer"| P2P
+  API --> Services
+  Services --> Mongo
+  API -->|"S3 SDK + DQVENC1 Envelope"| B2
+  API -->|"Optional AI Analysis"| AI
+```
+
+---
+
 ## Project Structure
 
 ```text
@@ -134,3 +157,32 @@ node test-admin-mongodb.js
 node test-online-share-mongodb.js
 node test-p2p-crypto.js
 ```
+
+---
+
+## Screenshots & Live Demo
+
+- **Live Deployment:** [https://docqevrilo.vercel.app/](https://docqevrilo.vercel.app/)
+
+| Vault Dashboard | User Workspace |
+| --- | --- |
+| ![Vault Dashboard](frontend/public/images/welcome/hero-dashboard-preview.png) | ![User Workspace](frontend/public/images/welcome/user-workspace-console.png) |
+
+| How It Works | Admin Management Console |
+| --- | --- |
+| ![How It Works](frontend/public/images/welcome/how-it-works-steps.png) | ![Admin Console](frontend/public/images/welcome/admin-management-system.png) |
+
+---
+
+## AI Development Experience (Code0)
+
+During the transformation of DocQevrilo into a clean MERN-stack application, **Code0** (the VS Code AI coding extension) was used alongside manual code inspection and automated integration testing to accelerate analysis, migration, and debugging while preserving all existing security guarantees.
+
+### 5 Specific Tasks Completed with Code0
+1. **Codebase & SQL Dependency Audit:** Mapped every legacy TiDB/MySQL query, `local_*.json` fallback, and route handler across `backend/server.js`, `backend/db.js`, `backend/authRoutes.js`, `backend/adminRoutes.js`, and `backend/onlineShareRoutes.js`, and verified the final removal of `mysql2`.
+2. **Mongoose Schema & Service Layer Design:** Designed and structured `User`, `Document`, `Share`, `ActivityLog`, `OnlineShare`, `AuthTokens`, and `SystemModels` schemas with `ObjectId` references, unique/query indexes, and TTL expiration policies, backed by `authDbService.js`, `documentDbService.js`, `adminDbService.js`, and `onlineShareDbService.js`.
+3. **Authentication & Ownership Security Migration:** Migrated JWT `jti` revocation, single-use refresh-token rotation, OTP verification, and `String(ObjectId)` ownership checks without weakening rate limiters or exposing password/PIN hashes.
+4. **Integration Test Suite & Debugging:** Built and debugged `test-mongodb-foundation.js`, `test-auth-mongodb.js` (13 scenarios), `test-document-mongodb.js` (16 scenarios), `test-admin-mongodb.js` (10 scenarios), and `test-online-share-mongodb.js` (10 scenarios)—including resolving `Number(id)` vs. `ObjectId` string mismatches and `loginLimiter` port isolation.
+5. **Frontend Compatibility & Build Verification:** Verified that all existing React 19 + Vite API contracts (`/api/auth/*`, `/api/documents/*`, `/api/admin/*`, `/api/online-share/*`, `/api/announcement`) remained intact and passed `npm run build`.
+
+*(Note: Review and add your own Code0 VS Code interaction screenshots in `screenshots/` if required by your submission checklist.)*

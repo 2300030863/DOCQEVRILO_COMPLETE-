@@ -1,168 +1,300 @@
-# DocQevrilo — Secure Document Vault & Private Cloud Sharing
+# DocQevrilo – Secure Academic Document Management Platform
 
-**Live Project:** [DocQevrilo — Secure Document Vault & Private Cloud Sharing](https://docqevrilo.vercel.app/)
+**Frigga Cloud Labs – Software Developer Intern Assessment**  
+**Live Project:** [DocQevrilo — Secure Document Vault & Private Cloud Sharing](https://docqevrilo.vercel.app/)  
+**Repository:** [https://github.com/2300030863/DOCQEVRILO_COMPLETE-.git](https://github.com/2300030863/DOCQEVRILO_COMPLETE-.git)
 
-> **“One Code. Simple Sharing.”** — *Documents. Security. Simplicity.*
-
-DocQevrilo is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) secure document management, encrypted cloud storage, AI-assisted analysis, and zero-cloud peer-to-peer (P2P) sharing platform.
-
----
-
-## Main Purpose of This Website
-
-Students, researchers, and teams frequently share PDFs, notes, presentations, lab reports, and sensitive files through messaging apps or unprotected cloud links that stay accessible forever, get forwarded without permission, or leak sensitive data.
-
-**DocQevrilo was designed to solve this problem by giving users complete control over how their documents are stored, shared, and understood:**
-- **Controlled Access Instead of Public Links:** Share documents using a single hashed access code (or QR code) with strict expiration timers, download caps, burn-after-download, and instant revocation.
-- **Zero-Trust Cloud & Zero-Cloud P2P Options:** Store encrypted archives in private Backblaze B2 storage (AES-256-GCM) for asynchronous access, or stream files directly browser-to-browser over encrypted WebRTC (`Argon2id` + `AES-256-GCM`) without ever uploading them to a cloud server.
-- **Built-in Academic & Document AI:** Summarize lengthy PDFs/notes, ask questions, and generate study quizzes directly inside the vault.
-- **Accountability & Defense-in-Depth:** Every account, session, and admin action is protected by JWT `jti` revocation, refresh-token rotation, Security PINs, DeepShield WAF, and sanitized audit logging.
+DocQevrilo is a secure academic document management and sharing platform designed for students and faculty. It allows users to upload, organize, access, and share academic documents securely using hashed access codes, AES-256-GCM at-rest encryption, zero-cloud WebRTC peer-to-peer transfers, and AI-powered document summarization, question answering, and quiz generation.
 
 ---
 
-## Key Features
+## 1. Features and Functionality
 
-- **Authentication & Session Security:** Registration with email OTP / one-click verification, JWT access tokens with `jti` revocation, single-use refresh-token rotation with replay detection, Security PIN protection, and password recovery.
-- **Encrypted Document Vault:** Multi-file automatic ZIP bundling, AES-256-GCM at-rest encryption (`DQVENC1` envelope), and private object storage in **Backblaze B2** (no plaintext file bytes or access codes stored in MongoDB).
-- **Controlled Access-Code Sharing:** SHA-256 hashed access codes, configurable expiration (`1h`, `24h`, etc.), max-download limits with atomic slot reservation, burn-after-download, and instant revocation.
-- **Live P2P Sharing (Socket.IO + WebRTC):** Direct browser-to-browser encrypted file transfer (`Argon2id` + `AES-256-GCM` chunking) without storing shared files in the cloud.
-- **AI Document Assistant (Google Gemini):** On-demand document summarization, Q&A chat, and quiz generation (core vault operations work independently if AI is unavailable).
-- **Admin & WAF Security Console:** Role-based admin dashboard, user/document management, sanitized `ActivityLog` audit trail, platform announcements, and DeepShield WAF telemetry/IP jail.
+### User Authentication and Security
+- User registration and login (`bcryptjs` password hashing).
+- Email OTP and one-click link verification.
+- Password recovery and reset.
+- JWT-based authentication with `jti` revocation.
+- Single-use refresh-token rotation with replay detection and logout.
+- Security PIN setup, verification, and OTP recovery.
+- Role-based access control (`user` / `admin`).
+
+### Document Management
+- Multi-file automatic ZIP bundling and upload.
+- View, preview, and download documents.
+- Update document metadata (`name`, `expiry`, `storage_mode`, `max_downloads`, `delete_after_download`).
+- Delete documents with Backblaze B2 + MongoDB coordination.
+- Search and filter documents.
+- Track document views and downloads.
+- Strict backend ownership and permission checks.
+
+### Secure Document Sharing
+- Generate SHA-256 hashed document access codes.
+- Share documents via access code or QR code.
+- Access-code verification and regeneration.
+- Share expiration, max-download limits with atomic slot reservation, burn-after-download, and revocation.
+- Encrypted file storage at rest using AES-256-GCM (`DQVENC1` envelope).
+
+### AI-Powered Features
+- Document summarization.
+- Ask questions about uploaded documents (document Q&A).
+- Generate quizzes from document content.
+- AI integration through Google Gemini API (`@google/genai`), with core vault operations functioning independently when AI is unavailable.
+
+### Admin Dashboard
+- Admin authentication (`issuer: "docqevrilo-admin"`).
+- User management (search, status activation/suspension, role updates, email verification, password reset, protected deletion).
+- Document management and expired-record purging.
+- Dashboard statistics (`GET /api/admin/overview`).
+- Sanitized `ActivityLog` audit trail.
+- Persistent platform announcement management.
+- DeepShield WAF security event and IP jail monitoring.
+
+### Real-Time Sharing
+- Socket.IO-based real-time signaling.
+- WebRTC-based peer-to-peer sharing (`Argon2id` + `AES-256-GCM` chunking, zero cloud file storage).
+- QR-based session joining.
+- Session expiration, recipient slot leases, and recipient limits.
 
 ---
 
-## Technology Stack
+## 2. Technologies Used
 
-| Layer | Technology |
-| --- | --- |
-| **Frontend** | React 19, Vite, React Router, Tailwind CSS, Socket.IO Client |
-| **Backend** | Node.js, Express 5, Mongoose, Helmet, Rate Limiting |
-| **Database** | MongoDB / MongoDB Atlas (`users`, `documents`, `shares`, `activitylogs`, `online_shares`, auth/WAF collections) |
-| **File Storage** | Backblaze B2 (S3-compatible API) + AES-256-GCM at-rest encryption |
-| **Real-Time** | Socket.IO + WebRTC (P2P signaling & transfer) |
-| **AI** | Google Gemini (`@google/genai`) |
+| Category | Technologies |
+|---|---|
+| Frontend | React 19, Vite, JavaScript, React Router |
+| UI | Tailwind CSS, Lucide Icons |
+| Backend | Node.js, Express 5 |
+| Database | MongoDB / MongoDB Atlas, Mongoose |
+| Authentication | JWT (`jsonwebtoken`), `bcryptjs` |
+| Real-time communication | Socket.IO, WebRTC |
+| Cloud file storage | Backblaze B2 (`@aws-sdk/client-s3`) |
+| File encryption | AES-256-GCM, Argon2id (P2P) |
+| AI integration | Google Gemini API (`@google/genai`) |
+| Email | Brevo API / Resend |
+| Development tools | Git, GitHub, VS Code, Code0 |
 
 ---
 
-## Application Architecture
+## 3. Application Architecture
 
-```mermaid
-flowchart TD
-  Client["React 19 + Vite Frontend<br/>(Dashboard · Auth · Sharing · Admin · AI Modal)"]
-  API["Node.js + Express 5 REST API & Socket.IO<br/>(Helmet · DeepShield WAF · Rate Limiters · JWT Auth)"]
-  Services["Modular Service Layer<br/>(authDbService · documentDbService · adminDbService · onlineShareDbService)"]
-  Mongo["MongoDB / MongoDB Atlas<br/>(Users · Documents · Shares · ActivityLogs · OnlineShares · AuthTokens)"]
-  B2["Backblaze B2 Storage<br/>(AES-256-GCM Encrypted Archives)"]
-  P2P["WebRTC P2P DataChannel<br/>(Argon2id + AES-256-GCM Chunking)"]
-  AI["Google Gemini AI<br/>(Summarization · Q&A · Quizzes)"]
+DocQevrilo follows a client-server architecture with dedicated cloud storage and real-time P2P channels.
 
-  Client -->|"REST / HTTPS"| API
-  Client <-->|"Socket.IO Signaling"| API
-  Client <-->|"Zero-Cloud Direct Transfer"| P2P
-  API --> Services
-  Services --> Mongo
-  API -->|"S3 SDK + DQVENC1 Envelope"| B2
-  API -->|"Optional AI Analysis"| AI
+```text
+                 React Frontend
+                 (Vite Application)
+                        |
+                        | REST API / HTTPS
+                        |
+                 Express Backend
+                  (Node.js)
+                        |
+          +-------------+-------------+
+          |             |             |
+       MongoDB       Backblaze B2   Socket.IO
+       Database      File Storage      |
+          |             |           WebRTC
+          |             |        Peer-to-Peer
+          +-------------+
+                        |
+                   Gemini API
+                 (AI Features)
 ```
 
+### Architecture Responsibilities
+
+**React Frontend**
+- User interface and navigation.
+- Authentication, vault dashboard, and document workflows.
+- Admin dashboard and live P2P sharing UI.
+
+**Node.js and Express Backend**
+- REST API endpoints and DeepShield WAF middleware.
+- Authentication, JWT lifecycle, and authorization.
+- Document, sharing, admin, and audit operations.
+
+**MongoDB**
+- User accounts and authentication tokens (`users`, `refresh_tokens`, `revoked_jtis`, `account_otp_tokens`, `password_reset_tokens`, `otp_rate_limits`).
+- Document metadata and sharing permissions (`documents`, `shares`, `online_shares`, `online_share_recipients`, `online_share_tickets`).
+- Audit logs, announcements, and firewall rules (`activitylogs`, `announcements`, `firewall_rules`, `security_events`).
+
+**Backblaze B2**
+- Stores AES-256-GCM encrypted document archives.
+- MongoDB stores metadata and `storageKey` references rather than document bytes.
+
+**Socket.IO and WebRTC**
+- Manage real-time signaling and direct browser-to-browser encrypted file transfer.
+
+**Gemini API**
+- Provides optional document summarization, Q&A, and quiz generation when configured.
+
 ---
 
-## Project Structure
+## 4. Project Structure
 
 ```text
 DOCQEVRILO_COMPLETE-/
+│
 ├── backend/
 │   ├── src/
-│   │   ├── config/database.js        # MongoDB connection manager
-│   │   ├── models/                   # Mongoose schemas (User, Document, Share, ActivityLog, OnlineShare, etc.)
-│   │   └── services/                 # authDbService, documentDbService, adminDbService, onlineShareDbService
-│   ├── server.js                     # Express API + Socket.IO server entry point
-│   ├── authRoutes.js                 # Forgot/reset password routes
-│   ├── adminRoutes.js                # Admin & security console routes
-│   ├── onlineShareRoutes.js          # Live P2P sharing session routes
-│   ├── b2.js                         # Backblaze B2 storage integration
-│   ├── cryptoAtRest.js               # AES-256-GCM encryption/decryption
-│   ├── firewall.js                   # DeepShield WAF middleware
-│   └── .env.example                  # Environment template
+│   │   ├── config/
+│   │   │   └── database.js
+│   │   ├── models/
+│   │   │   ├── User.js
+│   │   │   ├── Document.js
+│   │   │   ├── Share.js
+│   │   │   ├── ActivityLog.js
+│   │   │   ├── OnlineShare.js
+│   │   │   ├── AuthTokens.js
+│   │   │   ├── SystemModels.js
+│   │   │   └── index.js
+│   │   └── services/
+│   │       ├── authDbService.js
+│   │       ├── documentDbService.js
+│   │       ├── adminDbService.js
+│   │       └── onlineShareDbService.js
+│   │
+│   ├── server.js
+│   ├── authRoutes.js
+│   ├── adminRoutes.js
+│   ├── onlineShareRoutes.js
+│   ├── firewall.js
+│   ├── b2.js
+│   ├── cryptoAtRest.js
+│   ├── package.json
+│   └── .env.example
+│
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/                    # Dashboard, Login, Register, OnlineShare, AdminDashboard, etc.
-│   │   ├── components/               # Vault UI, AI modal, QR & sharing components
-│   │   ├── services/                 # authService, aiService, WebRTC & P2P crypto services
-│   │   └── config/api.js             # API base URL resolver
-│   └── package.json
+│   │   ├── components/
+│   │   ├── pages/
+│   │   ├── services/
+│   │   └── config/
+│   ├── package.json
+│   └── index.html
+│
+├── README.md
 └── .gitignore
 ```
 
 ---
 
-## How to Clone and Run Locally
+## 5. Prerequisites
 
-### Prerequisites
-- **Node.js** `>= 18.0.0` and **npm**
-- **MongoDB** (local MongoDB Community Server on `127.0.0.1:27017` or a **MongoDB Atlas** cluster)
-- Optional for full features: Backblaze B2 bucket credentials, Brevo API key (email OTPs), and Gemini API key (AI assistant)
+- Node.js 18 or later
+- npm
+- MongoDB Community Server (`127.0.0.1:27017`) or MongoDB Atlas
+- Git
+- Visual Studio Code
 
-### 1. Clone the Repository
+Optional external services:
+- Backblaze B2 account for cloud document storage
+- Gemini API key for AI features
+- Brevo API key for OTP and recovery emails
+
+---
+
+## 6. Setup and Installation
+
+### Step 1 – Clone the Repository
+
 ```bash
 git clone https://github.com/2300030863/DOCQEVRILO_COMPLETE-.git
 cd DOCQEVRILO_COMPLETE-
 ```
 
-### 2. Configure Backend Environment
+### Step 2 – Install Backend Dependencies
+
 ```bash
 cd backend
-cp .env.example .env
+npm install
 ```
-*(On Windows PowerShell: `Copy-Item .env.example .env`)*
 
-Open `backend/.env` and set at minimum:
+### Step 3 – Configure Backend Environment Variables
+
+Create a `.env` file inside `backend/` using [backend/.env.example](backend/.env.example) as the template:
+
 ```env
 PORT=5000
 NODE_ENV=development
+
 MONGODB_URI=mongodb://127.0.0.1:27017/docqevrilo_frigga
-JWT_SECRET=replace_with_at_least_32_random_characters
-CODE_HASH_SECRET=replace_with_at_least_32_random_characters
+
+JWT_SECRET=your_local_jwt_secret_at_least_32_chars
+CODE_HASH_SECRET=your_code_hash_secret_at_least_32_chars
 FRONTEND_ORIGIN=http://localhost:5173
 FRONTEND_URL=http://localhost:5173
 ```
-*(For production or MongoDB Atlas, replace `MONGODB_URI` with your `mongodb+srv://...` connection string and add your `B2_*`, `BREVO_*`, `GEMINI_API_KEY`, and `ENCRYPTION_MASTER_KEY` values.)*
 
-### 3. Install Dependencies & Start Backend
-```bash
-npm install
-npm run dev
-```
-The backend will start on `http://localhost:5000` (health check: `GET http://localhost:5000/api/status`).
+Configure the remaining optional variables as needed (`B2_*`, `ENCRYPTION_MASTER_KEY`, `GEMINI_API_KEY`, `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `ADMIN_EMAIL`).
 
-### 4. Install Dependencies & Start Frontend
-Open a second terminal in the repository root:
+**Security:** Never commit `.env` files, database passwords, API keys, JWT secrets, or encryption keys to GitHub.
+
+### Step 4 – Install Frontend Dependencies
+
+Open another terminal:
+
 ```bash
 cd frontend
 npm install
+```
+
+---
+
+## 7. Running the Application
+
+### Start MongoDB
+Ensure your local MongoDB service is running (`mongodb://127.0.0.1:27017/docqevrilo_frigga`) or configure a MongoDB Atlas `mongodb+srv://...` connection string in `backend/.env`.
+
+### Start Backend
+From `backend/`:
+
+```bash
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
+*(Or `npm start` / `node server.js` — runs on `http://localhost:5000`.)*
+
+### Start Frontend
+From `frontend/`:
+
+```bash
+npm run dev
+```
+Vite will start on `http://localhost:5173`. Open that URL in your browser.
 
 ---
 
-## Running Verification Tests
+## 8. Testing and Validation
 
-From the `backend/` directory (with MongoDB running):
+The project includes MongoDB and cryptography integration test scripts:
+
+| Test file | Purpose |
+|---|---|
+| `backend/test-mongodb-foundation.js` | MongoDB connection and model foundation |
+| `backend/test-auth-mongodb.js` | Authentication workflows (13 scenarios) |
+| `backend/test-document-mongodb.js` | Document management and sharing (16 scenarios) |
+| `backend/test-admin-mongodb.js` | Admin and audit functionality (10 scenarios) |
+| `backend/test-online-share-mongodb.js` | Online sharing and session management (10 scenarios) |
+| `backend/test-p2p-crypto.js` | Argon2id + AES-256-GCM P2P encryption (4 scenarios) |
+
+Run from the project root:
+
 ```bash
-node test-mongodb-foundation.js
-node test-auth-mongodb.js
-node test-document-mongodb.js
-node test-admin-mongodb.js
-node test-online-share-mongodb.js
-node test-p2p-crypto.js
+node backend/test-mongodb-foundation.js
+node backend/test-auth-mongodb.js
+node backend/test-document-mongodb.js
+node backend/test-admin-mongodb.js
+node backend/test-online-share-mongodb.js
+node backend/test-p2p-crypto.js
 ```
 
+**Testing note:** Automated integration tests use isolated test records and clean up after execution. Live browser UI workflows, Brevo email delivery, and multi-browser WebRTC peer-to-peer transfers should also be verified manually in the browser.
+
 ---
 
-## Screenshots & Live Demo
+## 9. Screenshots and Demonstration
 
-- **Live Deployment:** [https://docqevrilo.vercel.app/](https://docqevrilo.vercel.app/)
+**Live Project:** [https://docqevrilo.vercel.app/](https://docqevrilo.vercel.app/)
 
 | Vault Dashboard | User Workspace |
 | --- | --- |
@@ -174,15 +306,52 @@ node test-p2p-crypto.js
 
 ---
 
-## AI Development Experience (Code0)
+## 10. AI Development Experience – Code0
 
-During the transformation of DocQevrilo into a clean MERN-stack application, **Code0** (the VS Code AI coding extension) was used alongside manual code inspection and automated integration testing to accelerate analysis, migration, and debugging while preserving all existing security guarantees.
+During the development of DocQevrilo, **Code0** (the VS Code AI development extension) was used as an AI-assisted development tool alongside manual code review and integration testing.
 
-### 5 Specific Tasks Completed with Code0
-1. **Codebase & SQL Dependency Audit:** Mapped every legacy TiDB/MySQL query, `local_*.json` fallback, and route handler across `backend/server.js`, `backend/db.js`, `backend/authRoutes.js`, `backend/adminRoutes.js`, and `backend/onlineShareRoutes.js`, and verified the final removal of `mysql2`.
-2. **Mongoose Schema & Service Layer Design:** Designed and structured `User`, `Document`, `Share`, `ActivityLog`, `OnlineShare`, `AuthTokens`, and `SystemModels` schemas with `ObjectId` references, unique/query indexes, and TTL expiration policies, backed by `authDbService.js`, `documentDbService.js`, `adminDbService.js`, and `onlineShareDbService.js`.
-3. **Authentication & Ownership Security Migration:** Migrated JWT `jti` revocation, single-use refresh-token rotation, OTP verification, and `String(ObjectId)` ownership checks without weakening rate limiters or exposing password/PIN hashes.
-4. **Integration Test Suite & Debugging:** Built and debugged `test-mongodb-foundation.js`, `test-auth-mongodb.js` (13 scenarios), `test-document-mongodb.js` (16 scenarios), `test-admin-mongodb.js` (10 scenarios), and `test-online-share-mongodb.js` (10 scenarios)—including resolving `Number(id)` vs. `ObjectId` string mismatches and `loginLimiter` port isolation.
-5. **Frontend Compatibility & Build Verification:** Verified that all existing React 19 + Vite API contracts (`/api/auth/*`, `/api/documents/*`, `/api/admin/*`, `/api/online-share/*`, `/api/announcement`) remained intact and passed `npm run build`.
+### Code0 Development Activities
 
-*(Note: Review and add your own Code0 VS Code interaction screenshots in `screenshots/` if required by your submission checklist.)*
+| No. | Development task | Code0 assistance and verification |
+|---|---|---|
+| 1 | Codebase analysis | Explored the existing React frontend and Express backend (`server.js`, `authRoutes.js`, `adminRoutes.js`, `onlineShareRoutes.js`) and inventoried all legacy SQL queries and local JSON fallbacks. |
+| 2 | MongoDB integration | Assisted with Mongoose models (`User`, `Document`, `Share`, `ActivityLog`, `OnlineShare`, `AuthTokens`, `SystemModels`) and `database.js` connection handling; verified with `test-mongodb-foundation.js`. |
+| 3 | Authentication migration | Migrated registration, login, OTP verification, refresh-token rotation, JWT revocation, and password reset into `authDbService.js`; verified with `test-auth-mongodb.js`. |
+| 4 | Document & sharing migration | Migrated document CRUD, ownership checks, share revocation, and Backblaze B2 deletion coordination into `documentDbService.js` and `onlineShareDbService.js`; verified with `test-document-mongodb.js` and `test-online-share-mongodb.js`. |
+| 5 | Debugging & testing | Investigated `ObjectId` vs. `Number(id)` coercion bugs, `OnlineShare` snake_case/camelCase mismatches, and `loginLimiter` test isolation; verified all 5 MongoDB suites and `npm run build`. |
+
+*(Retain only activities you personally performed with Code0 and attach Code0 interaction screenshots in `screenshots/` if required.)*
+
+### Responsible Use of AI
+- Reviewed all generated code before integrating it.
+- Checked implementations against existing API contracts and security requirements.
+- Executed automated test suites and builds rather than relying on assumptions.
+- Kept `.env` secrets, API keys, and credentials out of Git history.
+
+---
+
+## 11. Security Considerations
+
+- `bcryptjs` password and Security PIN hashing.
+- JWT authentication with `jti` revocation and single-use refresh-token rotation.
+- SHA-256 hashed OTPs, reset tokens, and document access codes.
+- Backend `ObjectId` ownership and authorization checks on every protected route.
+- AES-256-GCM at-rest file encryption (`DQVENC1`) and Argon2id + AES-256-GCM P2P E2EE.
+- DeepShield WAF middleware, Helmet headers, CORS allowlist, and rate limiting.
+- Sanitized `ActivityLog` audit records.
+
+---
+
+## 12. Current Limitations and Future Improvements
+
+- Local MongoDB (`127.0.0.1:27017`) is configured for development; production deployment on Render requires a **MongoDB Atlas** `mongodb+srv://...` URI.
+- End-to-end browser automation (Playwright/Cypress) and multi-network WebRTC TURN relay testing can be expanded further.
+
+---
+
+## 13. Developer
+
+**Project:** DocQevrilo  
+**Assessment:** Frigga Cloud Labs – Software Developer Intern  
+**Repository:** [https://github.com/2300030863/DOCQEVRILO_COMPLETE-.git](https://github.com/2300030863/DOCQEVRILO_COMPLETE-.git)  
+**Live Project:** [https://docqevrilo.vercel.app/](https://docqevrilo.vercel.app/)

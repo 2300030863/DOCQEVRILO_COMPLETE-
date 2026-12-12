@@ -33,6 +33,9 @@ const { connectMongoDB, getMongoStatus } = require("./src/config/database");
 const { generateCode, hashCode, legacyHashCode, isValidCodeFormat } = require("./codeGenerator");
 const {
   initDatabase,
+  getDbStatus
+} = require("./db");
+const {
   saveDocument,
   findDocumentByHash,
   findDocumentById,
@@ -49,8 +52,7 @@ const {
   reserveDownload,
   releaseDownloadReservation,
   finalizeDownload,
-  getDbStatus
-} = require("./db");
+} = require("./src/services/documentDbService");
 const authDb = require("./src/services/authDbService");
 const {
   findUserByEmail,
@@ -373,7 +375,7 @@ function generateDocAccessTicket(userId, docId) {
 async function verifyOwnerDocAccess(req, doc) {
   if (!doc) return false;
   // 1. Authenticated session token from Authorization: Bearer <token>
-  if (req.user && Number(req.user.id) === Number(doc.owner_id)) {
+  if (req.user && doc.owner_id && String(req.user.id) === String(doc.owner_id)) {
     return true;
   }
   // 2. Short-lived scoped document ticket via query param `ticket` (or transition param)
@@ -388,12 +390,13 @@ async function verifyOwnerDocAccess(req, doc) {
       if (
         decoded.purpose === "doc_access" &&
         String(decoded.docId) === String(doc.id) &&
-        Number(decoded.userId) === Number(doc.owner_id)
+        doc.owner_id &&
+        String(decoded.userId) === String(doc.owner_id)
       ) {
         return true;
       }
       // Backwards-compatible fallback: verify owner identity matches
-      if (decoded.id && Number(decoded.id) === Number(doc.owner_id)) {
+      if (decoded.id && doc.owner_id && String(decoded.id) === String(doc.owner_id)) {
         return true;
       }
     } catch (_) {}
@@ -3002,12 +3005,12 @@ async function handleDownloadOrView(req, res) {
       doc = await findDocumentByHash(trimmed);
     }
 
-    // Check if rawCode is actually a numeric document ID
-    if (!doc && /^\d+$/.test(trimmed)) {
+    // Check if rawCode is actually a document ID (ObjectId or legacy numeric)
+    if (!doc && (/^\d+$/.test(trimmed) || /^[a-f0-9]{24}$/i.test(trimmed))) {
       const byId = await findDocumentById(trimmed);
       if (byId) {
         let authorized = false;
-        if (req.user && byId.owner_id && Number(req.user.id) === Number(byId.owner_id)) {
+        if (req.user && byId.owner_id && String(req.user.id) === String(byId.owner_id)) {
           authorized = true;
         } else if (req.query.code) {
           const qc = req.query.code.trim();
@@ -3141,7 +3144,7 @@ app.put("/api/documents/:id", requireAuth, async (req, res) => {
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (doc.owner_id && Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "You do not have permission to edit this document." });
     }
 
@@ -3293,7 +3296,7 @@ app.post("/api/documents/request-code-otp", requireAuth, accessLimiter, async (r
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (doc.owner_id && Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "Unauthorized access to document." });
     }
 
@@ -3345,7 +3348,7 @@ app.post("/api/documents/:id/verify-and-reveal", requireAuth, accessLimiter, asy
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (doc.owner_id && Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "Unauthorized access to document." });
     }
 
@@ -3368,7 +3371,7 @@ app.post("/api/documents/:id/regenerate-code", requireAuth, accessLimiter, async
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (!doc.owner_id || Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "You do not have permission to regenerate code for this document." });
     }
 
@@ -3377,7 +3380,7 @@ app.post("/api/documents/:id/regenerate-code", requireAuth, accessLimiter, async
     const newCode = generateCode();
     const newHash = hashCode(newCode);
 
-    await updateDocumentAccessCode(doc.id, newCode, newHash);
+    await updateDocumentAccessCode(doc.id, req.user.id, newHash);
 
     res.json({
       success: true,
@@ -3397,7 +3400,7 @@ app.delete("/api/documents/:id", requireAuth, async (req, res) => {
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (doc.owner_id && Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "You do not have permission to delete this document." });
     }
 
@@ -3407,13 +3410,16 @@ app.delete("/api/documents/:id", requireAuth, async (req, res) => {
       });
     }
 
-    // Delete from Backblaze B2
+    // Delete from Backblaze B2 before removing metadata record
     if (isB2Configured()) {
       try {
         await deleteFromB2({ key: doc.storage_key });
       } catch (b2Err) {
         if (b2Err.name !== "NoSuchKey" && b2Err.$metadata?.httpStatusCode !== 404) {
-          console.warn("[B2 Delete Warning]", b2Err.message);
+          console.error("[B2 Delete Error]", b2Err.message);
+          return res.status(502).json({
+            error: "Failed to remove encrypted file from cloud storage. Please retry.",
+          });
         }
       }
     }
@@ -3428,8 +3434,11 @@ app.delete("/api/documents/:id", requireAuth, async (req, res) => {
       }
     }
 
-    // Delete from TiDB Cloud
-    await deleteDocument(doc.id, req.user.id);
+    // Delete from MongoDB
+    const deleted = await deleteDocument(doc.id, req.user.id);
+    if (!deleted) {
+      return res.status(409).json({ error: "Unable to delete document right now." });
+    }
 
     res.json({
       success: true,
@@ -3496,7 +3505,10 @@ app.set("purgeExpiredDocuments", purgeExpiredDocuments);
 app.get("/api/documents/mine", requireAuth, async (req, res) => {
   try {
     await purgeExpiredDocuments();
-    const docs = await listUserDocuments(req.user.id, 50);
+    const docs = await listUserDocuments(req.user.id, 50, {
+      search: req.query.search,
+      storageMode: req.query.storage_mode,
+    });
 
     let onlineShares = [];
     try {
@@ -3557,7 +3569,7 @@ app.get("/api/documents/status/:id", requireAuth, async (req, res) => {
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
-    if (doc.owner_id && Number(doc.owner_id) !== Number(req.user.id)) {
+    if (!doc.owner_id || String(doc.owner_id) !== String(req.user.id)) {
       return res.status(403).json({ error: "Unauthorized access to document status." });
     }
 
@@ -3597,7 +3609,10 @@ app.get("/api/documents/recent", optionalAuth, async (req, res) => {
     // Automatically purge expired documents first
     await purgeExpiredDocuments();
 
-    const docs = await listUserDocuments(req.user.id, 50);
+    const docs = await listUserDocuments(req.user.id, 50, {
+      search: req.query.search,
+      storageMode: req.query.storage_mode,
+    });
     const enrichedDocs = docs.map((doc) => {
       const codeParam = doc.access_code ? encodeURIComponent(doc.access_code) : "";
       const docTicket = generateDocAccessTicket(req.user.id, doc.id);
@@ -3644,7 +3659,7 @@ async function resolveDocumentForAi(docId, req) {
     throw err;
   }
 
-  const isOwner = req.user && doc.owner_id && Number(req.user.id) === Number(doc.owner_id);
+  const isOwner = req.user && doc.owner_id && String(req.user.id) === String(doc.owner_id);
   const providedCode = req.headers["x-access-code"] || req.query.code || req.body?.access_code;
   const isCodeValid =
     providedCode &&

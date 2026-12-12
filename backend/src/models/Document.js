@@ -42,9 +42,23 @@ const documentSchema = new mongoose.Schema(
     },
     storageMode: {
       type: String,
-      enum: ["online", "b2", "temporary", "p2p"],
+      enum: ["online", "temporary", "long_term", "b2", "p2p"],
       default: "online",
       index: true,
+    },
+    storageProvider: {
+      type: String,
+      enum: ["b2", "local"],
+      default: "b2",
+    },
+    isEncrypted: {
+      type: Boolean,
+      default: true,
+    },
+    fileHash: {
+      type: String,
+      default: null,
+      maxlength: 128,
     },
     description: {
       type: String,

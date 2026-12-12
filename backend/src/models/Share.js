@@ -14,6 +14,13 @@ const shareSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    recipientEmail: {
+      type: String,
+      default: null,
+      lowercase: true,
+      trim: true,
+      maxlength: 255,
+    },
     accessCodeHash: {
       type: String,
       required: true,

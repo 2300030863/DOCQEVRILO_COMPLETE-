@@ -25,7 +25,7 @@ revokedJtiSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const accountOtpTokenSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     email: { type: String, required: true, lowercase: true, trim: true },
     purpose: { type: String, required: true, maxlength: 40 },
     otpHash: { type: String, required: true, length: 64 },

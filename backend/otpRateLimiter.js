@@ -9,7 +9,7 @@ const {
   getOtpRateLimitRecord,
   saveOtpRateLimitRecord,
   removeOtpRateLimitRecord,
-} = require("./db");
+} = require("./src/services/authDbService");
 
 const rateLimitMemoryCache = new Map();
 

@@ -33,12 +33,6 @@ const { connectMongoDB, getMongoStatus } = require("./src/config/database");
 const { generateCode, hashCode, legacyHashCode, isValidCodeFormat } = require("./codeGenerator");
 const {
   initDatabase,
-  findUserByEmail,
-  findUserById,
-  findUserWithSecretsById,
-  createUser,
-  updateUserProfile,
-  markUserEmailVerified,
   saveDocument,
   findDocumentByHash,
   findDocumentById,
@@ -57,6 +51,15 @@ const {
   finalizeDownload,
   getDbStatus
 } = require("./db");
+const authDb = require("./src/services/authDbService");
+const {
+  findUserByEmail,
+  findUserById,
+  findUserWithSecretsById,
+  createUser,
+  updateUserProfile,
+  markUserEmailVerified,
+} = authDb;
 const {
   sendAccessCodeOtpEmail,
   sendVerificationEmail,
@@ -607,27 +610,15 @@ function getFrontendUrl(req) {
 async function issueAccountOtp(user, purpose, sendEmail, req = null) {
   const otpCode = createOtpCode();
   const expiresTimestamp = Date.now() + 10 * 60 * 1000;
-  const expiresAt = new Date(expiresTimestamp)
-    .toISOString()
-    .slice(0, 19)
-    .replace("T", " ");
+  const expiresAt = new Date(expiresTimestamp);
 
-  const pool = await db.getPool();
-  if (pool) {
-    await db.execute(
-      "DELETE FROM account_otp_tokens WHERE user_id = ? AND purpose = ? AND used_at IS NULL",
-      [user.id, purpose]
-    );
-    await db.execute(
-      "INSERT INTO account_otp_tokens (user_id, email, purpose, otp_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
-      [user.id, user.email, purpose, hashOtpCode(otpCode), expiresAt]
-    );
-  } else {
-    accountOtpMemory.set(`${user.id}:${purpose}`, {
-      hash: hashOtpCode(otpCode),
-      expiresAt: expiresTimestamp,
-    });
-  }
+  await authDb.createAccountOtp({
+    userId: user.id,
+    email: user.email,
+    purpose,
+    otpHash: hashOtpCode(otpCode),
+    expiresAt,
+  });
 
   console.log(`\n======================================================`);
   console.log(`[ACCOUNT OTP] Verification OTP dispatched for ${user.email} (${purpose}) (Expires in 10m)`);
@@ -653,32 +644,8 @@ async function issueAccountOtp(user, purpose, sendEmail, req = null) {
   }
 }
 
-const accountOtpMemory = new Map();
-
 async function consumeAccountOtp(userId, purpose, otpCode) {
-  const pool = await db.getPool();
-  if (!pool) {
-    const key = `${userId}:${purpose}`;
-    const record = accountOtpMemory.get(key);
-    if (!record || record.expiresAt <= Date.now() || record.hash !== hashOtpCode(otpCode)) {
-      return false;
-    }
-    accountOtpMemory.delete(key);
-    return true;
-  }
-  const [rows] = await db.execute(
-    `SELECT id FROM account_otp_tokens
-     WHERE user_id = ? AND purpose = ? AND otp_hash = ?
-       AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
-     ORDER BY id DESC LIMIT 1`,
-    [userId, purpose, hashOtpCode(otpCode)]
-  );
-  if (!rows || rows.length === 0) return false;
-  await db.execute(
-    "UPDATE account_otp_tokens SET used_at = UTC_TIMESTAMP() WHERE id = ?",
-    [rows[0].id]
-  );
-  return true;
+  return authDb.consumeAccountOtpByUser(userId, purpose, hashOtpCode(otpCode));
 }
 
 async function sendRegistrationVerification(user) {
@@ -830,35 +797,18 @@ app.post("/api/auth/send-email-otp", async (req, res) => {
     const linkToken = crypto.randomBytes(32).toString("hex");
     const linkTokenHash = hashOtpCode(linkToken);
     const expiresTimestamp = Date.now() + 10 * 60 * 1000;
-    const expiresAt = new Date(expiresTimestamp).toISOString().slice(0, 19).replace("T", " ");
+    const expiresAt = new Date(expiresTimestamp);
     const frontendUrl = getFrontendUrl(req);
 
-    const pool = await db.getPool();
-    if (pool) {
-      await db.execute(
-        "DELETE FROM account_otp_tokens WHERE email = ? AND purpose = 'email_verification' AND used_at IS NULL",
-        [email]
-      );
-      await db.execute(
-        "INSERT INTO account_otp_tokens (user_id, email, purpose, otp_hash, link_token_hash, full_name, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [existingUser ? existingUser.id : 0, email, "email_verification", hashOtpCode(otpCode), linkTokenHash, fullName || null, expiresAt]
-      );
-    } else {
-      accountOtpMemory.set(`reg:${email}:email_verification`, {
-        email,
-        fullName,
-        frontendUrl,
-        hash: hashOtpCode(otpCode),
-        linkTokenHash,
-        expiresAt: expiresTimestamp,
-      });
-      accountOtpMemory.set(`reg_link:${linkTokenHash}`, {
-        email,
-        fullName,
-        frontendUrl,
-        expiresAt: expiresTimestamp,
-      });
-    }
+    await authDb.createAccountOtp({
+      userId: existingUser ? existingUser.id : null,
+      email,
+      purpose: "email_verification",
+      otpHash: hashOtpCode(otpCode),
+      linkTokenHash,
+      fullName: fullName || null,
+      expiresAt,
+    });
 
     const backendOrigin = getSafeBackendOrigin(req);
     const verifyUrl = new URL("/api/auth/verify-email-link", backendOrigin);
@@ -917,38 +867,9 @@ app.get("/api/auth/verify-email-link", async (req, res) => {
     }
 
     const tokenHash = hashOtpCode(token);
-    const pool = await db.getPool();
-    let verifiedEmail = null;
-    let verifiedName = "";
-
-    if (pool) {
-      const [rows] = await db.execute(
-        `SELECT id, email, full_name FROM account_otp_tokens
-         WHERE purpose = 'email_verification' AND link_token_hash = ?
-           AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
-         ORDER BY id DESC LIMIT 1`,
-        [tokenHash]
-      );
-      if (rows && rows.length > 0) {
-        const [upd] = await db.execute(
-          "UPDATE account_otp_tokens SET used_at = UTC_TIMESTAMP() WHERE id = ? AND used_at IS NULL",
-          [rows[0].id]
-        );
-        if (upd && upd.affectedRows > 0) {
-          verifiedEmail = String(rows[0].email).trim().toLowerCase();
-          verifiedName = rows[0].full_name || "";
-        }
-      }
-    } else {
-      const memKey = `reg_link:${tokenHash}`;
-      const rec = accountOtpMemory.get(memKey);
-      if (rec && rec.expiresAt > Date.now()) {
-        accountOtpMemory.delete(memKey);
-        accountOtpMemory.delete(`reg:${rec.email}:email_verification`);
-        verifiedEmail = rec.email;
-        verifiedName = rec.fullName || "";
-      }
-    }
+    const verifiedRecord = await authDb.consumeAccountOtpByLinkToken(tokenHash, "email_verification");
+    const verifiedEmail = verifiedRecord ? verifiedRecord.email : null;
+    const verifiedName = verifiedRecord ? verifiedRecord.fullName : "";
 
     if (!verifiedEmail) {
       return res.redirect(302, `${targetOrigin}/register?verifyError=expired`);
@@ -991,38 +912,13 @@ app.post("/api/auth/verify-email-otp", async (req, res) => {
       return res.status(400).json({ error: "Enter a valid email address and 6-digit verification code." });
     }
 
-    const pool = await db.getPool();
-    let isMatch = false;
-    let verifiedName = "";
-
-    if (pool) {
-      const [rows] = await db.execute(
-        `SELECT id, full_name FROM account_otp_tokens
-         WHERE LOWER(email) = ? AND purpose = 'email_verification' AND otp_hash = ?
-           AND used_at IS NULL AND expires_at > UTC_TIMESTAMP()
-         ORDER BY id DESC LIMIT 1`,
-        [email, hashOtpCode(otp)]
-      );
-      if (rows && rows.length > 0) {
-        const [upd] = await db.execute(
-          "UPDATE account_otp_tokens SET used_at = UTC_TIMESTAMP() WHERE id = ? AND used_at IS NULL",
-          [rows[0].id]
-        );
-        if (upd && upd.affectedRows > 0) {
-          isMatch = true;
-          verifiedName = rows[0].full_name || "";
-        }
-      }
-    } else {
-      const key = `reg:${email}:email_verification`;
-      const rec = accountOtpMemory.get(key);
-      if (rec && rec.expiresAt > Date.now() && rec.hash === hashOtpCode(otp)) {
-        accountOtpMemory.delete(key);
-        if (rec.linkTokenHash) accountOtpMemory.delete(`reg_link:${rec.linkTokenHash}`);
-        isMatch = true;
-        verifiedName = rec.fullName || "";
-      }
-    }
+    const consumed = await authDb.consumeAccountOtpByEmail(
+      email,
+      "email_verification",
+      hashOtpCode(otp)
+    );
+    const isMatch = Boolean(consumed);
+    const verifiedName = consumed ? consumed.fullName : "";
 
     if (!isMatch) {
       return res.status(400).json({ error: "Invalid or expired 6-digit verification code." });

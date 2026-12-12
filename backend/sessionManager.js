@@ -7,7 +7,7 @@
  */
 
 const crypto = require("crypto");
-const db = require("./db");
+const db = require("./src/services/authDbService");
 
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -49,7 +49,7 @@ async function issueRefreshToken(userId, tokenVersion = 1, familyId = null) {
 
   await db.insertRefreshToken({
     tokenHash,
-    userId: Number(userId),
+    userId: String(userId),
     familyId: fId,
     tokenVersion: Number(tokenVersion) || 1,
     expiresAt,

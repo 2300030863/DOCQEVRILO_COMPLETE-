@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const rateLimit = require("express-rate-limit");
-const db = require("./db");
+const authDb = require("./src/services/authDbService");
 const { sendResetEmail, isEmailConfigured } = require("./mailer");
 const { checkOtpRateLimit, resetOtpRateLimit } = require("./otpRateLimiter");
 
@@ -64,12 +64,9 @@ router.post("/forgot-password", forgotLimiter, async (req, res) => {
   const genericMessage = "If an account exists for that email, a password reset link and 6-digit OTP code will be sent.";
 
   try {
-    const [users] = await db.execute(
-      "SELECT id, email FROM users WHERE LOWER(email) = ? LIMIT 1",
-      [email]
-    );
+    const user = await authDb.findUserByEmail(email);
 
-    if (!users || users.length === 0) {
+    if (!user) {
       return res.json({
         success: true,
         emailSent: true,
@@ -82,8 +79,6 @@ router.post("/forgot-password", forgotLimiter, async (req, res) => {
       });
     }
 
-    const user = users[0];
-
     // Cryptographically secure 6-digit OTP Code (e.g. "849201")
     const otpCode = crypto.randomInt(100000, 1000000).toString();
     const otpHash = hashToken(otpCode);
@@ -95,19 +90,15 @@ router.post("/forgot-password", forgotLimiter, async (req, res) => {
     // Token & OTP expire strictly in 15 minutes
     const expiresTimestamp = Date.now() + 15 * 60 * 1000;
     const expiresAt = new Date(expiresTimestamp);
-    const expiresAtSql = expiresAt.toISOString().slice(0, 19).replace("T", " ");
 
-    // Invalidate any older unused reset tokens for this user
-    await db.execute(
-      "DELETE FROM password_reset_tokens WHERE user_id = ?",
-      [user.id]
-    );
-
-    // Securely save token hash and hashed OTP code in TiDB Cloud
-    await db.execute(
-      "INSERT INTO password_reset_tokens (user_id, email, token_hash, otp_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
-      [user.id, user.email.toLowerCase(), tokenHash, otpHash, expiresAtSql]
-    );
+    // Invalidate any older unused reset tokens and save new token/OTP hash in MongoDB
+    await authDb.createPasswordResetToken({
+      userId: user.id,
+      email: user.email,
+      tokenHash,
+      otpHash,
+      expiresAt,
+    });
 
     // Automatically detect frontend URL from incoming request header
     let callerOrigin = null;
@@ -164,10 +155,7 @@ router.post("/forgot-password", forgotLimiter, async (req, res) => {
         });
       }
 
-      await db.execute(
-        "DELETE FROM password_reset_tokens WHERE token_hash = ?",
-        [tokenHash]
-      );
+      await authDb.deletePasswordResetTokenByHash(tokenHash);
       return res.status(502).json({
         message: isBrevoIpBlocked
           ? "Brevo IP authorization needed: add your server IP in https://app.brevo.com/security/authorised_ips"
@@ -209,21 +197,15 @@ router.get("/verify-reset-token", async (req, res) => {
 
   try {
     const tokenHash = hashToken(token);
-    const [rows] = await db.execute(
-      `SELECT id, user_id, email, expires_at, used_at FROM password_reset_tokens 
-       WHERE token_hash = ? ORDER BY id DESC LIMIT 1`,
-      [tokenHash]
-    );
+    const rec = await authDb.findPasswordResetByTokenHash(tokenHash);
 
-    if (!rows || rows.length === 0) {
+    if (!rec) {
       return res.status(404).json({
         valid: false,
         expired: true,
         message: "This password reset link is invalid or has already been used.",
       });
     }
-
-    const rec = rows[0];
     const isUsed = Boolean(rec.used_at);
     const isTimeExpired = new Date(rec.expires_at).getTime() <= Date.now();
 
@@ -286,74 +268,40 @@ router.post("/reset-password", resetLimiter, async (req, res) => {
     });
   }
 
-  const connection = await db.getConnection();
-
   try {
-    await connection.beginTransaction();
-
-    let rows = [];
+    let resetRecord = null;
 
     if (hasToken) {
-      // Find valid record by 64-char Token Hash
       const tokenHash = hashToken(token.trim());
-      const [found] = await connection.execute(
-        `SELECT id, user_id, email FROM password_reset_tokens 
-         WHERE token_hash = ? AND used_at IS NULL AND expires_at > UTC_TIMESTAMP() 
-         LIMIT 1 FOR UPDATE`,
-        [tokenHash]
-      );
-      rows = found;
+      resetRecord = await authDb.consumePasswordResetRecord({ tokenHash });
     } else {
-      // Find valid record by Email + Hashed OTP
       const cleanEmail = email.trim().toLowerCase();
-      const cleanOtp = otp.trim();
-      const cleanOtpHash = hashToken(cleanOtp);
-
-      const [found] = await connection.execute(
-        `SELECT id, user_id, email FROM password_reset_tokens 
-         WHERE LOWER(email) = ? AND (otp_hash = ? OR (otp_hash IS NULL AND otp_code = ?)) AND used_at IS NULL AND expires_at > UTC_TIMESTAMP() 
-         ORDER BY id DESC LIMIT 1 FOR UPDATE`,
-        [cleanEmail, cleanOtpHash, cleanOtp]
-      );
-      rows = found;
+      const cleanOtpHash = hashToken(otp.trim());
+      resetRecord = await authDb.consumePasswordResetRecord({
+        email: cleanEmail,
+        otpHash: cleanOtpHash,
+      });
     }
 
-    if (!rows || rows.length === 0) {
-      await connection.rollback();
+    if (!resetRecord) {
       return res.status(400).json({
         message: "Invalid or expired reset link. Reset links expire strictly after 15 minutes or after being used. Please request a new one.",
         expired: true,
       });
     }
 
-    const resetRecord = rows[0];
-
     // Securely hash the new password using bcrypt (12 salt rounds)
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Update password in users table
-    const [updateResult] = await connection.execute(
-      "UPDATE users SET password_hash = ? WHERE id = ?",
-      [passwordHash, resetRecord.user_id]
-    );
-
-    if (updateResult.affectedRows !== 1) {
+    // Update password and bump tokenVersion in MongoDB
+    const updated = await authDb.updateUserPassword(resetRecord.user_id, passwordHash);
+    if (!updated) {
       throw new Error("User account could not be updated");
     }
 
-    // Mark current token/OTP as consumed immediately
-    await connection.execute(
-      "UPDATE password_reset_tokens SET used_at = UTC_TIMESTAMP() WHERE id = ?",
-      [resetRecord.id]
-    );
-
-    // Immediately purge all reset tokens for this user so the link can NEVER be reused
-    await connection.execute(
-      "DELETE FROM password_reset_tokens WHERE user_id = ?",
-      [resetRecord.user_id]
-    );
-
-    await connection.commit();
+    // Revoke active refresh tokens and purge all remaining reset tokens for this user
+    await authDb.revokeUserRefreshTokensDb(resetRecord.user_id);
+    await authDb.purgePasswordResetTokensForUser(resetRecord.user_id);
 
     if (resetRecord.email) {
       await resetOtpRateLimit(resetRecord.email, "forgot_password");
